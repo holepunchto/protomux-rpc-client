@@ -195,6 +195,25 @@ test('stateless RPC suspend and resume', async (t) => {
   t.is([...statelessRpc._clientRefs.values()][0].client.suspended, false, 'resume resumes clients')
 })
 
+test('stateless RPC suspends a client created while suspending', async (t) => {
+  const bootstrap = await setupTestnet(t)
+  const { rpcClient } = getRpcClient(t, bootstrap)
+  await rpcClient.ready()
+
+  rpcClient.makeRequest(b4a.from('a'.repeat(64), 'hex'), 'echo', null).catch(() => {})
+  const client1 = [...rpcClient._clientRefs.values()][0].client
+  await once(client1, 'stream')
+
+  const suspending = rpcClient.suspend()
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  rpcClient.makeRequest(b4a.from('b'.repeat(64), 'hex'), 'echo', null).catch(() => {})
+  await suspending
+
+  const client2 = [...rpcClient._clientRefs.values()][1].client
+  t.is(client1.suspended, true, 'existing client is suspended')
+  t.is(client2.suspended, true, 'new client is suspended')
+})
+
 test('stateless RPC can init client suspended', async (t) => {
   const bootstrap = await setupTestnet(t)
   const { server } = await setupRpcServer(t, bootstrap)

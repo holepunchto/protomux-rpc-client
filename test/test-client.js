@@ -1,3 +1,4 @@
+const { once } = require('events')
 const test = require('brittle')
 const ProtomuxRPC = require('protomux-rpc')
 const cenc = require('compact-encoding')
@@ -158,6 +159,41 @@ test('suspend/resume flow', async (t) => {
 
   const res = await client.echo('ok')
   t.is(res, 'ok', 'can send a request after resuming')
+})
+
+test('suspend does not wait for a backoff if a connection attempt is in flight', async (t) => {
+  const bootstrap = await getBootstrap(t)
+  const unavailableKey = b4a.from('a'.repeat(64), 'hex')
+  const client = await getClient(t, bootstrap, unavailableKey)
+
+  const connecting = once(client, 'stream')
+  client.echo('ok').catch(() => {})
+  await connecting
+
+  const startTime = Date.now()
+  await client.suspend()
+  const runTime = Date.now() - startTime
+  t.is(runTime < 2000, true, 'did not wait for the 5s backoff')
+  t.is(client.suspended, true, 'suspended')
+})
+
+test('resume while suspending with a connection attempt in flight', async (t) => {
+  const bootstrap = await getBootstrap(t)
+  const { serverPubKey } = await getServer(t, bootstrap)
+  const client = await getClient(t, bootstrap, serverPubKey)
+
+  const connecting = once(client, 'stream')
+  const request = client.echo('ok')
+  await connecting
+
+  const startTime = Date.now()
+  await Promise.all([client.suspend(), client.resume()])
+  const runTime = Date.now() - startTime
+  t.is(runTime < 2000, true, 'did not wait for the 5s backoff')
+  t.is(client.suspended, false, 'resumed')
+
+  const res = await request
+  t.is(res, 'ok', 'pending request completes after resuming')
 })
 
 test('start suspended flow', async (t) => {
